@@ -1,0 +1,379 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  // extensions = [postgis] // Temporarily disabled - requires PostgreSQL 17+
+}
+
+enum UserRole {
+  USER
+  PROVIDER
+  ADMIN
+}
+
+enum SubscriptionPlan {
+  FREE
+  PREMIUM
+  FEATURED
+}
+
+enum MediaType {
+  IMAGE
+  VIDEO
+}
+
+enum JoinRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum OrganizationRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum ServiceKind {
+  SERVICE
+  PRODUCT
+}
+
+enum NotificationAudienceType {
+  USER
+  PROVIDER
+  ORG_OWNER
+  ORG_MEMBER
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  PUSH
+}
+
+enum NotificationStatus {
+  UNREAD
+  READ
+}
+
+enum NotificationType {
+  NEARBY_SERVICE
+  BOOKING_REMINDER
+  PRICE_DROP
+  CATEGORY_NEW_PROVIDER
+  SAVED_PROVIDER_UPDATE
+  PROMOTION
+  RECOMMENDATION
+  NEW_LEAD
+  NEW_REVIEW
+  ANALYTICS_SUMMARY
+  SUBSCRIPTION_REMINDER
+  INCOMPLETE_PROFILE
+  ORG_ANNOUNCEMENT
+  GROUP_UPDATE
+  SAFETY_ALERT
+  VERIFICATION_REMINDER
+}
+
+enum PriceType {
+  FIXED
+  HOURLY
+  DAILY
+  WEEKLY
+  MONTHLY
+  NEGOTIABLE
+  STARTING_AT
+  CONTACT_FOR_QUOTE
+}
+
+model User {
+  id          String   @id @default(uuid())
+  clerkUserId String   @unique @map("clerk_user_id")
+  email       String   @unique
+  name        String
+  role        UserRole @default(USER)
+  phone       String?
+  latitude    Float?
+  longitude   Float?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  provider             Provider?
+  reviews              Review[]
+  organizationsCreated Organization[]
+
+  @@index([email])
+  @@index([clerkUserId])
+  @@index([latitude, longitude])
+  @@map("users")
+}
+
+model Organization {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  image       String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  createdBy   User   @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  createdById String @map("created_by_id")
+
+  groups    Group[]
+  members   OrganizationMember[]
+  joinRequests OrganizationJoinRequest[]
+
+  @@index([name])
+  @@index([createdById])
+  @@map("organizations")
+}
+
+model Group {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organizationId String       @map("organization_id")
+
+  providers Provider[]
+
+  @@index([organizationId])
+  @@index([organizationId, name])
+  @@map("groups")
+}
+
+model ServiceCategory {
+  id        String   @id @default(uuid())
+  name      String   @unique
+  icon      String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  providers Provider[]
+  services  Service[]
+
+  @@index([name])
+  @@map("service_categories")
+}
+
+model Provider {
+  id              String           @id @default(uuid())
+  name            String
+  bio             String?
+  profileImage    String?          @map("profile_image")
+  bannerImage     String?          @map("banner_image")
+  address         String?
+  phone           String?
+  whatsapp        String?
+  email           String?
+  priceRangeMin   Float?           @map("price_range_min")
+  priceRangeMax   Float?           @map("price_range_max")
+  ratingAverage   Float            @default(0) @map("rating_average")
+  ratingCount     Int              @default(0) @map("rating_count")
+  subscriptionPlan SubscriptionPlan @default(FREE) @map("subscription_plan")
+  isFeatured      Boolean          @default(false) @map("is_featured")
+  isVerified      Boolean          @default(false) @map("is_verified")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+
+  // PostGIS location field
+  // We'll use Unsupported type for PostGIS GEOGRAPHY
+  // Stored as: GEOGRAPHY(Point, 4326)
+  latitude  Float?
+  longitude Float?
+
+  // Relations
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String @unique @map("user_id")
+
+  category   ServiceCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  categoryId String?          @map("category_id")
+
+  group   Group?  @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  groupId String? @map("group_id")
+
+  services   Service[]
+  reviews    Review[]
+  media      ProviderMedia[]
+  analytics  ProviderAnalytics[]
+  projects   Project[]
+  organizationMemberships OrganizationMember[]
+  organizationJoinRequests OrganizationJoinRequest[]
+
+  @@index([name, bio])
+  @@index([categoryId])
+  @@index([groupId])
+  @@index([priceRangeMin, priceRangeMax])
+  @@index([latitude, longitude])
+  @@index([subscriptionPlan])
+  @@index([isFeatured])
+  @@map("providers")
+}
+
+model OrganizationMember {
+  id             String            @id @default(uuid())
+  role           OrganizationRole  @default(MEMBER)
+  joinedAt       DateTime          @default(now()) @map("joined_at")
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  // Relations
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organizationId String       @map("organization_id")
+
+  provider   Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  providerId String   @map("provider_id")
+
+  @@unique([organizationId, providerId])
+  @@index([organizationId])
+  @@index([providerId])
+  @@index([role])
+  @@map("organization_members")
+}
+
+model OrganizationJoinRequest {
+  id             String             @id @default(uuid())
+  status         JoinRequestStatus  @default(PENDING)
+  createdAt      DateTime           @default(now()) @map("created_at")
+
+  // Relations
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organizationId String             @map("organization_id")
+
+  provider   Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  providerId String   @map("provider_id")
+
+  @@unique([organizationId, providerId])
+  @@index([organizationId])
+  @@index([providerId])
+  @@map("organization_join_requests")
+}
+
+model Service {
+  id          String     @id @default(uuid())
+  title       String
+  description String?
+  price       String?
+  priceType   PriceType? @map("price_type")
+  image       String?
+  tags        String[]   @default([])
+  kind        ServiceKind @default(SERVICE)
+  createdAt   DateTime   @default(now()) @map("created_at")
+  updatedAt   DateTime   @updatedAt @map("updated_at")
+
+  // Relations
+  provider   Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  providerId String   @map("provider_id")
+
+  category   ServiceCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  categoryId String?          @map("category_id")
+
+  @@index([providerId])
+  @@index([categoryId])
+  @@map("services")
+}
+
+model Review {
+  id        String   @id @default(uuid())
+  rating    Int // 1-5
+  text      String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  provider   Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  providerId String   @map("provider_id")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String @map("user_id")
+
+  @@unique([providerId, userId]) // One review per user per provider
+  @@index([providerId])
+  @@index([userId])
+  @@index([rating])
+  @@map("reviews")
+}
+
+model ProviderMedia {
+  id        String    @id @default(uuid())
+  url       String
+  type      MediaType @default(IMAGE)
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  // Relations
+  provider   Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  providerId String   @map("provider_id")
+
+  @@index([providerId])
+  @@map("provider_media")
+}
+
+model ProviderAnalytics {
+  id     String   @id @default(uuid())
+  views  Int      @default(0)
+  clicks Int      @default(0)
+  date   DateTime @default(now())
+
+  // Relations
+  provider   Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  providerId String   @map("provider_id")
+
+  @@unique([providerId, date])
+  @@index([providerId])
+  @@index([date])
+  @@map("provider_analytics")
+}
+
+model Project {
+  id          String   @id @default(uuid())
+  title       String
+  description String?  // Stored as rich-text HTML or markdown
+  image       String?
+  youtubeUrl  String?  @map("youtube_url")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  provider   Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  providerId String   @map("provider_id")
+
+  @@index([providerId])
+  @@map("projects")
+}
+
+model Notification {
+  id             String                  @id @default(uuid())
+  userId         String?
+  providerId     String?                 @map("provider_id")
+  organizationId String?                 @map("organization_id")
+  type           NotificationType
+  audience       NotificationAudienceType
+  channel        NotificationChannel     @default(IN_APP)
+  title          String
+  body           String
+  data           Json?
+  status         NotificationStatus      @default(UNREAD)
+  createdAt      DateTime                @default(now()) @map("created_at")
+  readAt         DateTime?               @map("read_at")
+
+  @@index([userId])
+  @@index([providerId])
+  @@index([organizationId])
+  @@index([type])
+  @@map("notifications")
+}
